@@ -1,0 +1,459 @@
+<!doctype html><html><head><meta charset="utf-8"></head><body style="font-family:sans-serif">
+<h3>#1</h3><pre class="mermaid">flowchart TD
+    FE[&quot;Web Client&lt;br/&gt;Chat UI&quot;]
+
+    subgraph BE[&quot;FastAPI Backend&quot;]
+        ORC[&quot;Orchestrator&lt;br/&gt;+ Follow-up Router&quot;]
+        GRD[&quot;Input Guard&quot;]
+        VSR[&quot;Voucher Source&lt;br/&gt;ảnh · OAuth&quot;]
+        ORC --&gt;|&quot;kiểm tra&lt;br/&gt;mọi tin nhắn&quot;| GRD
+        ORC --&gt;|&quot;ảnh voucher&lt;br/&gt;hoặc lấy ví&quot;| VSR
+        subgraph PIPE[&quot;Pipeline&quot;]
+            direction LR
+            INT[&quot;Intake&quot;] --&gt; SRC[&quot;Sourcing&quot;] --&gt; ANA[&quot;Product Analyzer&lt;br/&gt;+ Review Analyzer&quot;] --&gt; PRC[&quot;Pricing&quot;] --&gt; SCO[&quot;Scoring&quot;] --&gt; REC[&quot;Recommendation&quot;]
+        end
+        ADP[&quot;Shopee Adapter&quot;]
+        ORC --&gt;|&quot;chạy run&quot;| PIPE
+        VSR --&gt;|&quot;voucher ví&quot;| PRC
+        PIPE --&gt;|&quot;tìm, đọc sản phẩm,&lt;br/&gt;bình luận, voucher shop&quot;| ADP
+    end
+
+    SNB[&quot;Snapshot Builder&lt;br/&gt;chạy trước demo&quot;]
+    DB[(&quot;PostgreSQL&lt;br/&gt;DB + Snapshot&quot;)]
+
+    subgraph EXT[&quot;External Services&quot;]
+        direction LR
+        LLM[&quot;Claude API&lt;br/&gt;Sonnet · Haiku&quot;]
+        SHP[&quot;Shopee&lt;br/&gt;shopee.vn&quot;]
+    end
+
+    FE &lt;--&gt;|&quot;REST · SSE&quot;| ORC
+    GRD --&gt;|&quot;Haiku&quot;| LLM
+    VSR --&gt;|&quot;Sonnet đọc ảnh&quot;| LLM
+    VSR -.-&gt;|&quot;OAuth, chờ hợp tác&quot;| SHP
+    PIPE --&gt;|&quot;Sonnet · Haiku&quot;| LLM
+    ADP --&gt;|&quot;live&quot;| SHP
+    ADP &lt;--&gt;|&quot;cache · snapshot&quot;| DB
+    PIPE &lt;--&gt;|&quot;đọc · ghi&quot;| DB
+    SNB --&gt;|&quot;dùng lại Sourcing&lt;br/&gt;+ Shopee Adapter&quot;| PIPE
+    SNB --&gt;|&quot;lưu snapshot&quot;| DB
+
+    classDef ai fill:#FCE4EC,stroke:#D82D8B,color:#222
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    classDef ext fill:#F1F3F4,stroke:#777,color:#222
+    class INT,SRC,ANA,SCO,REC,ORC,GRD,VSR ai
+    class PRC,ADP,SNB code
+    class FE,DB,LLM,SHP ext
+</pre>
+<h3>#2</h3><pre class="mermaid">sequenceDiagram
+    autonumber
+    participant FE as Web Client
+    box FastAPI Backend
+        participant ORC as Orchestrator
+        participant GRD as Input Guard
+        participant INT as Intake
+        participant SRC as Sourcing
+        participant ANA as Product + Review Analyzer
+        participant PRC as Pricing
+        participant SCO as Scoring
+        participant REC as Recommendation
+        participant ADP as Shopee Adapter
+        participant VSR as Voucher Source
+    end
+    participant LLM as Claude API
+    participant SHP as Shopee
+    participant DB as PostgreSQL
+
+    FE-&gt;&gt;ORC: Người dùng nhập nhu cầu hoặc dán link Shopee
+    ORC-&gt;&gt;GRD: Kiểm tra tin nhắn
+    GRD-&gt;&gt;LLM: Haiku gắn nhãn
+    alt off_topic, prohibited hoặc injection
+        GRD--&gt;&gt;FE: Trả lời ngắn qua SSE, không chạy Pipeline
+    else shopping
+        GRD-&gt;&gt;INT: Chuyển tin nhắn hợp lệ
+    end
+    opt Tin nhắn là link sản phẩm
+        INT-&gt;&gt;ADP: Đọc sản phẩm gốc
+    end
+    INT-&gt;&gt;LLM: Sonnet trích nhu cầu, đề xuất từ khóa tìm kiếm
+    INT--&gt;&gt;FE: Hỏi thêm 2–4 câu bằng chip
+    FE-&gt;&gt;ORC: Người dùng bấm chip trả lời
+    Note over INT: Code tính weights từ ưu tiên
+    INT--&gt;&gt;FE: Requirement card và bộ tiêu chí
+    FE-&gt;&gt;ORC: Người dùng bấm Xác nhận &amp; tìm
+    par Run chính
+        ORC-&gt;&gt;SRC: Bắt đầu run
+    and Nếu đã liên kết OAuth
+        ORC-&gt;&gt;VSR: Lấy ví voucher
+        VSR-&gt;&gt;SHP: Đọc ví qua OAuth
+        VSR--&gt;&gt;PRC: Voucher ví
+    end
+    SRC-&gt;&gt;ADP: Tìm theo từ khóa
+    ADP-&gt;&gt;SHP: Đọc kết quả tìm kiếm
+    Note over ADP: Bị chặn thì chuyển sang Snapshot
+    Note over SRC: Code lọc ngân sách, gộp trùng
+    SRC-&gt;&gt;LLM: Haiku chấm độ khớp, giữ tối đa 8 candidate
+    SRC-&gt;&gt;ANA: Danh sách candidate
+    loop Mỗi candidate, chạy song song
+        ANA-&gt;&gt;ADP: Đọc sản phẩm, shop, voucher shop, tối đa 60 bình luận
+        ADP-&gt;&gt;SHP: Tải dữ liệu, dùng cache nếu dưới 24 giờ
+        ANA-&gt;&gt;LLM: Haiku đối chiếu mô tả và tóm tắt khen/chê, kèm trích dẫn
+        Note over ANA: Code kiểm trích dẫn, tính tín hiệu review ảo
+        ANA-&gt;&gt;DB: Lưu kết quả phân tích và risk flag
+    end
+    ANA-&gt;&gt;PRC: Giá và voucher shop của mọi candidate
+    Note over PRC: Code ghép voucher shop và voucher ví, tính giá hiệu lực
+    PRC-&gt;&gt;SCO: Kết quả phân tích + giá hiệu lực
+    SCO-&gt;&gt;LLM: Sonnet chấm 6 tiêu chí cho cả nhóm, kèm lý do
+    Note over SCO: Code kiểm điểm, nhân weights, loại rủi ro cao khỏi top 3
+    SCO-&gt;&gt;REC: Ranked list
+    Note over REC: Code chọn top 3, dựng bảng so sánh
+    REC-&gt;&gt;LLM: Sonnet viết lý do chỉ từ số liệu code đưa
+    Note over REC: Code kiểm mọi con số trong lời giải thích
+    REC--&gt;&gt;FE: 3 thẻ sản phẩm và bảng so sánh qua SSE
+</pre>
+<h3>#3</h3><pre class="mermaid">flowchart LR
+    M[&quot;Tin nhắn&quot;] --&gt; C{&quot;Code check:&lt;br/&gt;độ dài, rate limit&quot;}
+    C --&gt;|Vượt| R1[&quot;Báo lỗi&quot;]
+    C --&gt;|Đạt| H{&quot;Haiku&lt;br/&gt;gắn nhãn&quot;}
+    H --&gt;|shopping| OK([&quot;Intake /&lt;br/&gt;Follow-up Router&quot;])
+    H --&gt;|off_topic| R2[&quot;Nhắc phạm vi&quot;]
+    H --&gt;|prohibited| R3[&quot;Từ chối,&lt;br/&gt;không tìm&quot;]
+    H --&gt;|injection| R4[&quot;Từ chối,&lt;br/&gt;ghi log&quot;]
+
+    classDef ai fill:#FCE4EC,stroke:#D82D8B,color:#222
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    class H ai
+    class C,R1,R2,R3,R4 code
+</pre>
+<h3>#4</h3><pre class="mermaid">flowchart LR
+    M[&quot;Tin nhắn&quot;] --&gt; L{&quot;Là link&lt;br/&gt;Shopee?&quot;}
+    L --&gt;|Có| P[&quot;Đọc sản phẩm gốc&lt;br/&gt;qua Shopee Adapter&quot;]
+    L --&gt;|Không| AI[&quot;Sonnet trích&lt;br/&gt;nhu cầu&quot;]
+    P --&gt; AI
+    AI --&gt; Q[&quot;Hỏi 2–4 câu&lt;br/&gt;bằng chip&quot;]
+    Q --&gt; W[&quot;Code tính weights&lt;br/&gt;từ ưu tiên&quot;]
+    W --&gt; CARD([&quot;Requirement card&quot;])
+
+    classDef ai fill:#FCE4EC,stroke:#D82D8B,color:#222
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    class AI,Q ai
+    class L,P,W code
+</pre>
+<h3>#5</h3><pre class="mermaid">flowchart LR
+    K[&quot;Từ khóa&quot;] --&gt; S[&quot;Shopee Adapter&lt;br/&gt;search&quot;]
+    S --&gt; F[&quot;Code lọc ngân sách,&lt;br/&gt;lượt bán, gộp trùng&quot;]
+    F --&gt; H[&quot;Haiku chấm&lt;br/&gt;độ khớp&quot;]
+    H --&gt; OUT([&quot;Tối đa 8 candidate&quot;])
+
+    classDef ai fill:#FCE4EC,stroke:#D82D8B,color:#222
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    class H ai
+    class S,F code
+</pre>
+<h3>#6</h3><pre class="mermaid">flowchart LR
+    A[&quot;Shopee Adapter&lt;br/&gt;sản phẩm + shop&quot;] --&gt; D[&quot;Dữ liệu cấu trúc:&lt;br/&gt;giá, sao, lượt bán, shop&quot;]
+    A --&gt; H[&quot;Haiku đối chiếu mô tả&lt;br/&gt;với từng yêu cầu&quot;]
+    H --&gt; E{&quot;Trích dẫn có&lt;br/&gt;trong mô tả?&quot;}
+    E --&gt;|Không| X[&quot;Ghi Chưa rõ&quot;]
+    E --&gt;|Có| OK([&quot;fit_checks&quot;])
+    D --&gt; OUT[(&quot;PostgreSQL&quot;)]
+    OK --&gt; OUT
+
+    classDef ai fill:#FCE4EC,stroke:#D82D8B,color:#222
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    classDef ext fill:#F1F3F4,stroke:#777,color:#222
+    class H ai
+    class A,D,E,X code
+    class OUT ext
+</pre>
+<h3>#7</h3><pre class="mermaid">flowchart TD
+    A[&quot;Shopee Adapter&lt;br/&gt;tối đa 60 bình luận&quot;] --&gt; C[&quot;Code tính tín hiệu&lt;br/&gt;review ảo&quot;]
+    A --&gt; H[&quot;Haiku tóm tắt khen/chê&lt;br/&gt;theo review_focus&quot;]
+    H --&gt; E{&quot;Trích dẫn có trong&lt;br/&gt;bình luận gốc?&quot;}
+    E --&gt;|Không| X[&quot;Bỏ ý đó&quot;]
+    E --&gt;|Có| OK([&quot;review_insights&quot;])
+    C --&gt; RF([&quot;risk flags&quot;])
+
+    classDef ai fill:#FCE4EC,stroke:#D82D8B,color:#222
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    class H ai
+    class A,C,E,X code
+</pre>
+<h3>#8</h3><pre class="mermaid">flowchart LR
+    P[&quot;Giá sản phẩm&quot;] --&gt; C
+    SV[&quot;Voucher shop&lt;br/&gt;từ Product Analyzer&quot;] --&gt; C
+    WV[&quot;Voucher ví&lt;br/&gt;từ Voucher Source&quot;] -.-&gt;|nếu có| C
+    C[&quot;Lọc voucher&lt;br/&gt;áp dụng được&quot;] --&gt; B[&quot;Chọn tổ hợp&lt;br/&gt;giá thấp nhất&quot;]
+    B --&gt; E([&quot;Giá hiệu lực&lt;br/&gt;+ nguồn giá&quot;])
+
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    classDef ext fill:#F1F3F4,stroke:#777,color:#222
+    class C,B code
+    class P,SV,WV ext
+</pre>
+<h3>#9</h3><pre class="mermaid">flowchart LR
+    F[&quot;Kết quả&lt;br/&gt;phân tích&quot;] --&gt; H{&quot;Không đạt yêu cầu&lt;br/&gt;bắt buộc?&quot;}
+    H --&gt;|Có| X[&quot;Loại,&lt;br/&gt;giữ lý do&quot;]
+    H --&gt;|Không| S[&quot;Sonnet chấm 6 tiêu chí&lt;br/&gt;+ lý do, theo rubric&quot;]
+    S --&gt; V{&quot;Code kiểm:&lt;br/&gt;đủ tiêu chí, có nguồn?&quot;}
+    V --&gt;|Sai| S
+    V --&gt;|Đúng| W[&quot;Code × Weights,&lt;br/&gt;xếp hạng&quot;]
+    W --&gt; G{&quot;Rủi ro cao?&quot;}
+    G --&gt;|Có| N[&quot;Cảnh báo đỏ,&lt;br/&gt;không vào top 3&quot;]
+    G --&gt;|Không| OK([&quot;Ranked list&quot;])
+    N --&gt; OK
+
+    classDef ai fill:#FCE4EC,stroke:#D82D8B,color:#222
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    class S ai
+    class H,X,V,W,G,N code
+</pre>
+<h3>#10</h3><pre class="mermaid">flowchart LR
+    A[&quot;Code chọn top 3,&lt;br/&gt;dựng bảng so sánh&quot;] --&gt; B[&quot;Sonnet viết&lt;br/&gt;1 câu lý do&quot;]
+    B --&gt; C{&quot;Có số không&lt;br/&gt;khớp dữ liệu?&quot;}
+    C --&gt;|Không| CARD([&quot;Thẻ sản phẩm&quot;])
+    C --&gt;|Có| E[&quot;Viết lại 1 lần&quot;]
+    E --&gt; C2{&quot;Vẫn sai?&quot;}
+    C2 --&gt;|Không| CARD
+    C2 --&gt;|Có| T[&quot;Dùng mẫu câu&lt;br/&gt;cố định&quot;]
+    T --&gt; CARD
+
+    classDef ai fill:#FCE4EC,stroke:#D82D8B,color:#222
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    class B,E ai
+    class A,C,C2,T code
+</pre>
+<h3>#11</h3><pre class="mermaid">flowchart LR
+    S{&quot;Đã liên kết&lt;br/&gt;OAuth?&quot;} --&gt;|Có| O[&quot;oauth.py&lt;br/&gt;đọc ví khi bắt đầu run&quot;]
+    S --&gt;|Không| I[&quot;Người dùng&lt;br/&gt;tải ảnh voucher&quot;]
+    I --&gt; R[&quot;reader.py&lt;br/&gt;Sonnet đọc ảnh&quot;]
+    R --&gt; U[&quot;Người dùng&lt;br/&gt;xem lại, sửa&quot;]
+    O --&gt; V([&quot;Voucher chuẩn hóa&quot;])
+    U --&gt; V
+    V --&gt; P[&quot;Pricing&quot;]
+    P --&gt; SC[&quot;Scoring chấm lại&lt;br/&gt;tiêu chí Giá trị&quot;]
+
+    classDef ai fill:#FCE4EC,stroke:#D82D8B,color:#222
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    class R,SC ai
+    class S,O,I,U,P code
+</pre>
+<h3>#12</h3><pre class="mermaid">flowchart LR
+    M[&quot;Tin nhắn mới&quot;] --&gt; I{&quot;Haiku&lt;br/&gt;intent router&quot;}
+    I --&gt;|Đổi ưu tiên| P4[&quot;Scoring →&lt;br/&gt;Recommendation&quot;]
+    I --&gt;|Hỏi về sản phẩm| Q[&quot;Sonnet trả lời&lt;br/&gt;chỉ từ dữ liệu đã đọc&quot;]
+    I --&gt;|Nhu cầu mới| P1[&quot;Intake&quot;]
+
+    classDef ai fill:#FCE4EC,stroke:#D82D8B,color:#222
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    class I,Q,P1 ai
+    class P4 code
+</pre>
+<h3>#13</h3><pre class="mermaid">flowchart LR
+    Q[&quot;Request&quot;] --&gt; C{&quot;Có trong cache&lt;br/&gt;dưới 24 giờ?&quot;}
+    C --&gt;|Có| OUT([&quot;Dữ liệu chuẩn hóa&quot;])
+    C --&gt;|Không| L[&quot;live.py&lt;br/&gt;đọc Shopee&quot;]
+    L --&gt;|Thành công| OUT
+    L --&gt;|Bị chặn| S{&quot;Có snapshot&lt;br/&gt;khớp?&quot;}
+    S --&gt;|Có| SN[&quot;Dùng snapshot,&lt;br/&gt;gắn ngày quét&quot;]
+    S --&gt;|Không| E[&quot;Báo thẳng cho&lt;br/&gt;người dùng&quot;]
+    SN --&gt; OUT
+
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    class C,L,S,SN,E code
+</pre>
+<h3>#14</h3><pre class="mermaid">erDiagram
+    sessions ||--o{ messages : &quot;has&quot;
+    sessions ||--o{ requirements : &quot;has&quot;
+    sessions ||--o{ vouchers : &quot;owns&quot;
+    sessions ||--o{ oauth_links : &quot;links&quot;
+    shops ||--o{ vouchers : &quot;offers&quot;
+    runs ||--o{ effective_prices : &quot;computes&quot;
+    products ||--o{ effective_prices : &quot;priced&quot;
+    requirements ||--o{ runs : &quot;triggers&quot;
+    runs ||--o{ run_events : &quot;emits&quot;
+    runs ||--o{ scores : &quot;produces&quot;
+    shops ||--o{ products : &quot;sells&quot;
+    products ||--o{ reviews : &quot;has&quot;
+    products ||--o{ fit_checks : &quot;checked&quot;
+    products ||--o{ review_insights : &quot;summarized&quot;
+    products ||--o{ risk_flags : &quot;flags&quot;
+    products ||--o{ scores : &quot;scored&quot;
+    snapshots ||--o{ products : &quot;contains&quot;
+</pre>
+<h3>#15</h3><pre class="mermaid">flowchart TD
+    FE[&quot;Web Client&lt;br/&gt;Chat UI&quot;]
+
+    subgraph BE[&quot;FastAPI Backend&quot;]
+        ORC[&quot;Orchestrator&lt;br/&gt;+ Follow-up Router&quot;]
+        GRD[&quot;Input Guard&quot;]
+        VSR[&quot;Voucher Source&lt;br/&gt;ảnh · OAuth&quot;]
+        ORC --&gt;|&quot;kiểm tra&lt;br/&gt;mọi tin nhắn&quot;| GRD
+        ORC --&gt;|&quot;ảnh voucher&lt;br/&gt;hoặc lấy ví&quot;| VSR
+        subgraph PIPE[&quot;Pipeline&quot;]
+            direction LR
+            INT[&quot;Intake&quot;] --&gt; SRC[&quot;Sourcing&quot;] --&gt; ANA[&quot;Product Analyzer&lt;br/&gt;+ Review Analyzer&quot;] --&gt; PRC[&quot;Pricing&quot;] --&gt; SCO[&quot;Scoring&quot;] --&gt; REC[&quot;Recommendation&quot;]
+        end
+        ADP[&quot;Shopee Adapter&quot;]
+        ORC --&gt;|&quot;chạy run&quot;| PIPE
+        VSR --&gt;|&quot;voucher ví&quot;| PRC
+        PIPE --&gt;|&quot;tìm, đọc sản phẩm,&lt;br/&gt;bình luận, voucher shop&quot;| ADP
+    end
+
+    SNB[&quot;Snapshot Builder&lt;br/&gt;chạy trước demo&quot;]
+    DB[(&quot;PostgreSQL&lt;br/&gt;DB + Snapshot&quot;)]
+
+    subgraph EXT[&quot;External Services&quot;]
+        direction LR
+        LLM[&quot;Claude API&lt;br/&gt;Sonnet · Haiku&quot;]
+        SHP[&quot;Shopee&lt;br/&gt;shopee.vn&quot;]
+    end
+
+    FE &lt;--&gt;|&quot;REST · SSE&quot;| ORC
+    GRD --&gt;|&quot;Haiku&quot;| LLM
+    VSR --&gt;|&quot;Sonnet đọc ảnh&quot;| LLM
+    VSR -.-&gt;|&quot;OAuth, chờ hợp tác&quot;| SHP
+    PIPE --&gt;|&quot;Sonnet · Haiku&quot;| LLM
+    ADP --&gt;|&quot;live&quot;| SHP
+    ADP &lt;--&gt;|&quot;cache · snapshot&quot;| DB
+    PIPE &lt;--&gt;|&quot;đọc · ghi&quot;| DB
+    SNB --&gt;|&quot;dùng lại Sourcing&lt;br/&gt;+ Shopee Adapter&quot;| PIPE
+    SNB --&gt;|&quot;lưu snapshot&quot;| DB
+
+    classDef ai fill:#FCE4EC,stroke:#D82D8B,color:#222
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    classDef ext fill:#F1F3F4,stroke:#777,color:#222
+    class INT,SRC,ANA,SCO,REC,ORC,GRD,VSR ai
+    class PRC,ADP,SNB code
+    class FE,DB,LLM,SHP ext
+</pre>
+<h3>#16</h3><pre class="mermaid">sequenceDiagram
+    autonumber
+    participant FE as Web Client
+    box FastAPI Backend
+        participant ORC as Orchestrator
+        participant GRD as Input Guard
+        participant INT as Intake
+        participant SRC as Sourcing
+        participant ANA as Product + Review Analyzer
+        participant PRC as Pricing
+        participant SCO as Scoring
+        participant REC as Recommendation
+        participant ADP as Shopee Adapter
+        participant VSR as Voucher Source
+    end
+    participant LLM as Claude API
+    participant SHP as Shopee
+    participant DB as PostgreSQL
+
+    FE-&gt;&gt;ORC: Người dùng nhập nhu cầu hoặc dán link Shopee
+    ORC-&gt;&gt;GRD: Kiểm tra tin nhắn
+    GRD-&gt;&gt;LLM: Haiku gắn nhãn
+    alt off_topic, prohibited hoặc injection
+        GRD--&gt;&gt;FE: Trả lời ngắn qua SSE, không chạy Pipeline
+    else shopping
+        GRD-&gt;&gt;INT: Chuyển tin nhắn hợp lệ
+    end
+    opt Tin nhắn là link sản phẩm
+        INT-&gt;&gt;ADP: Đọc sản phẩm gốc
+    end
+    INT-&gt;&gt;LLM: Sonnet trích nhu cầu, đề xuất từ khóa tìm kiếm
+    INT--&gt;&gt;FE: Hỏi thêm 2–4 câu bằng chip
+    FE-&gt;&gt;ORC: Người dùng bấm chip trả lời
+    Note over INT: Code tính weights từ ưu tiên
+    INT--&gt;&gt;FE: Requirement card và bộ tiêu chí
+    FE-&gt;&gt;ORC: Người dùng bấm Xác nhận &amp; tìm
+    par Run chính
+        ORC-&gt;&gt;SRC: Bắt đầu run
+    and Nếu đã liên kết OAuth
+        ORC-&gt;&gt;VSR: Lấy ví voucher
+        VSR-&gt;&gt;SHP: Đọc ví qua OAuth
+        VSR--&gt;&gt;PRC: Voucher ví
+    end
+    SRC-&gt;&gt;ADP: Tìm theo từ khóa
+    ADP-&gt;&gt;SHP: Đọc kết quả tìm kiếm
+    Note over ADP: Bị chặn thì chuyển sang Snapshot
+    Note over SRC: Code lọc ngân sách, gộp trùng
+    SRC-&gt;&gt;LLM: Haiku chấm độ khớp, giữ tối đa 8 candidate
+    SRC-&gt;&gt;ANA: Danh sách candidate
+    loop Mỗi candidate, chạy song song
+        ANA-&gt;&gt;ADP: Đọc sản phẩm, shop, voucher shop, tối đa 60 bình luận
+        ADP-&gt;&gt;SHP: Tải dữ liệu, dùng cache nếu dưới 24 giờ
+        ANA-&gt;&gt;LLM: Haiku đối chiếu mô tả và tóm tắt khen/chê, kèm trích dẫn
+        Note over ANA: Code kiểm trích dẫn, tính tín hiệu review ảo
+        ANA-&gt;&gt;DB: Lưu kết quả phân tích và risk flag
+    end
+    ANA-&gt;&gt;PRC: Giá và voucher shop của mọi candidate
+    Note over PRC: Code ghép voucher shop và voucher ví, tính giá hiệu lực
+    PRC-&gt;&gt;SCO: Kết quả phân tích + giá hiệu lực
+    SCO-&gt;&gt;LLM: Sonnet chấm 6 tiêu chí cho cả nhóm, kèm lý do
+    Note over SCO: Code kiểm điểm, nhân weights, loại rủi ro cao khỏi top 3
+    SCO-&gt;&gt;REC: Ranked list
+    Note over REC: Code chọn top 3, dựng bảng so sánh
+    REC-&gt;&gt;LLM: Sonnet viết lý do chỉ từ số liệu code đưa
+    Note over REC: Code kiểm mọi con số trong lời giải thích
+    REC--&gt;&gt;FE: 3 thẻ sản phẩm và bảng so sánh qua SSE
+</pre>
+<h3>#17</h3><pre class="mermaid">flowchart TD
+    U([&quot;Tin nhắn / link&quot;]) --&gt; G{&quot;Input Guard&quot;}
+    G --&gt;|shopping| INT[&quot;Intake&quot;]
+    G --&gt;|&quot;off_topic / prohibited / injection&quot;| REJ([&quot;Trả lời ngắn,&lt;br/&gt;không chạy Pipeline&quot;])
+    INT --&gt; C{&quot;Người dùng bấm&lt;br/&gt;Xác nhận &amp; tìm?&quot;}
+    C --&gt;|Sửa| INT
+    C --&gt;|Xác nhận| SRC[&quot;Sourcing&quot;]
+    SRC --&gt; B{&quot;Shopee&lt;br/&gt;bị chặn?&quot;}
+    B --&gt;|Không| A[&quot;Product + Review&lt;br/&gt;Analyzer&quot;]
+    B --&gt;|Có| SN[&quot;Snapshot,&lt;br/&gt;gắn ngày quét&quot;]
+    SN --&gt; A
+    A --&gt; P[&quot;Pricing&quot;]
+    P --&gt; S[&quot;Scoring&quot;]
+    S --&gt; R[&quot;Recommendation&quot;]
+    R --&gt; F([&quot;3 thẻ sản phẩm&lt;br/&gt;+ bảng so sánh&quot;])
+    F -.-&gt;|&quot;Tin nhắn mới,&lt;br/&gt;đã qua Input Guard&quot;| RT{&quot;Follow-up&lt;br/&gt;Router&quot;}
+    RT -.-&gt;|Đổi ưu tiên| S
+    RT -.-&gt;|Nhu cầu mới| INT
+    F -.-&gt;|Tải ảnh voucher| V[&quot;Voucher Source&quot;]
+    OA([&quot;Đã liên kết OAuth&quot;]) -.-&gt;|Lấy ví khi bắt đầu run| V
+    V -.-&gt;|Voucher ví| P
+
+    classDef ai fill:#FCE4EC,stroke:#D82D8B,color:#222
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    class G,INT,SRC,A,S,R,RT,V ai
+    class C,B,SN,P,REJ code
+</pre>
+<h3>#18</h3><pre class="mermaid">flowchart TD
+    subgraph IN[&quot;Collect · Product + Review Analyzer&quot;]
+        W[&quot;Shopee&quot;] --&gt; AD[&quot;Shopee Adapter&quot;]
+        AD --&gt; A[&quot;Haiku trích nhận xét&lt;br/&gt;+ trích dẫn&quot;]
+        A --&gt; B{&quot;Trích dẫn có trong&lt;br/&gt;mô tả / bình luận?&quot;}
+        B --&gt;|Không| X[&quot;Bỏ, ghi Chưa rõ&quot;]
+    end
+    DB[(&quot;PostgreSQL&quot;)]
+    subgraph OUT[&quot;Present · Scoring + Recommendation&quot;]
+        S[&quot;Scoring&lt;br/&gt;Sonnet chấm theo rubric&quot;] --&gt; T[&quot;Sonnet viết lý do&quot;]
+        T --&gt; C{&quot;Số khớp&lt;br/&gt;dữ liệu?&quot;}
+        C --&gt;|Có| CARD([&quot;Thẻ sản phẩm&quot;])
+        C --&gt;|Không| FB[&quot;Viết lại 1 lần,&lt;br/&gt;vẫn sai thì dùng mẫu câu&quot;]
+        FB --&gt; CARD
+    end
+    B --&gt;|Có| DB
+    DB --&gt; S
+
+    classDef ai fill:#FCE4EC,stroke:#D82D8B,color:#222
+    classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
+    classDef ext fill:#F1F3F4,stroke:#777,color:#222
+    class A,S,T,FB ai
+    class AD,B,X,C code
+    class W,DB ext
+</pre>
+<script type="module">
+import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+mermaid.initialize({startOnLoad:false});
+const res=[];
+for (const el of document.querySelectorAll('pre.mermaid')) {
+  try { await mermaid.parse(el.textContent); res.push('ok'); } catch(e) { res.push('ERR: '+e.message.slice(0,200)); }
+}
+await mermaid.run();
+window.__res = res;
+</script></body></html>
