@@ -9,44 +9,45 @@
 ## 1. Overview
 
 ```mermaid
-flowchart TD
+flowchart TB
     FE["Web Client<br/>Chat UI"]
 
     subgraph BE["FastAPI Backend"]
         ORC["Orchestrator<br/>+ Follow-up Router"]
         GRD["Input Guard"]
         VSR["Voucher Source<br/>ảnh · OAuth"]
-        ORC -->|"kiểm tra<br/>mọi tin nhắn"| GRD
-        ORC -->|"ảnh voucher<br/>hoặc lấy ví"| VSR
         subgraph PIPE["Pipeline"]
-            direction LR
             INT["Intake"] --> SRC["Sourcing"] --> ANA["Product Analyzer<br/>+ Review Analyzer"] --> PRC["Pricing"] --> SCO["Scoring"] --> REC["Recommendation"]
         end
-        ADP["Shopee Adapter"]
-        ORC -->|"chạy run"| PIPE
-        VSR -->|"voucher ví"| PRC
-        PIPE -->|"tìm, đọc sản phẩm,<br/>bình luận, voucher shop"| ADP
+        ADP["Shopee Adapter<br/>chuẩn hóa 1 lần khi tải"]
     end
 
-    SNB["Snapshot Builder<br/>chạy trước demo"]
-    DB[("PostgreSQL<br/>DB + Snapshot")]
-
     subgraph EXT["External Services"]
-        direction LR
         LLM["Claude API<br/>Sonnet · Haiku"]
         SHP["Shopee<br/>shopee.vn"]
     end
+    DB[("PostgreSQL<br/>dữ liệu đã chuẩn hóa")]
+    SNB["Snapshot Seed<br/>chỉ dùng cho demo"]
 
     FE <-->|"REST · SSE"| ORC
+    ORC -->|"kiểm tra<br/>mọi tin nhắn"| GRD
+    ORC -->|"ảnh voucher<br/>hoặc lấy ví"| VSR
+    ORC -->|"chạy run"| INT
+    VSR -->|"voucher ví"| PRC
+    PIPE -->|"tìm, đọc sản phẩm,<br/>bình luận, voucher shop"| ADP
     GRD -->|"Haiku"| LLM
     VSR -->|"Sonnet đọc ảnh"| LLM
     VSR -.->|"OAuth, chờ hợp tác"| SHP
-    PIPE -->|"Sonnet · Haiku"| LLM
-    ADP -->|"live"| SHP
-    ADP <-->|"cache · snapshot"| DB
-    PIPE <-->|"đọc · ghi"| DB
-    SNB -->|"dùng lại Sourcing<br/>+ Shopee Adapter"| PIPE
-    SNB -->|"lưu snapshot"| DB
+    PIPE --->|"Sonnet · Haiku"| LLM
+    ADP --->|"tải live<br/>(dữ liệu thô)"| SHP
+    ADP <-->|"lưu · đọc lại<br/>bản đã chuẩn hóa"| DB
+    PIPE <-->|"kết quả phân tích,<br/>giá, điểm"| DB
+    SNB -->|"dùng lại Sourcing + Adapter:<br/>tải & lưu bản chuẩn hóa,<br/>gắn snapshot_id"| ADP
+    SNB -->|"tạo kịch bản<br/>(bảng snapshots)"| DB
+
+    %% liên kết ẩn chỉ để giữ bố cục; mũi tên ---> dài hơn để nhãn không đè nhau
+    GRD ~~~ VSR
+    REC ~~~ ADP
 
     classDef ai fill:#FCE4EC,stroke:#D82D8B,color:#222
     classDef code fill:#E3F2FD,stroke:#1E63B4,color:#222
@@ -147,20 +148,24 @@ Mỗi khối trong sơ đồ trên, gồm một ý chính và vài ý nhỏ. Tro
   - `shopee_oauth` (chờ hợp tác MoMo × Shopee): đọc ví qua OAuth, chỉ quyền đọc voucher.
 - Voucher ví chuyển sang Pricing; nằm ngoài Pipeline vì không bắt buộc và có thể đến sau khi đã có kết quả.
 
-**Shopee Adapter** — Lớp duy nhất đọc dữ liệu Shopee. _(Code · `sources/shopee/`)_
+**Shopee Adapter** — Lớp duy nhất tải, chuẩn hóa và lưu dữ liệu Shopee. _(Code · `sources/shopee/`)_
 
 - Giao diện cố định: `search`, `get_product` (kèm voucher shop), `get_shop`, `get_reviews`, trả dữ liệu đã chuẩn hóa.
+- Chuẩn hóa đúng một lần, ngay sau khi tải từ Shopee; thứ ghi xuống DB đã ở dạng chuẩn (kèm bản thô `raw_json` để chuẩn hóa lại khi sửa lỗi, không phải cào lại).
+- Đọc cache hay snapshot từ DB chỉ là đọc lại bản đã chuẩn hóa, không xử lý thêm.
+- Pipeline không đọc thẳng bảng sản phẩm, shop, bình luận mà luôn hỏi Adapter, nên không cần biết dữ liệu đến từ live, cache hay snapshot.
 - Cách lấy dữ liệu (gọi JSON, headless browser hay dịch vụ ngoài) nằm trong `live.py`, đổi được mà không sửa module khác.
 - Giới hạn tốc độ, cache 24 giờ, retry có giãn cách.
 - Bị chặn thì tự chuyển sang Snapshot và gắn nhãn ngày quét.
 
 #### Background
 
-**Snapshot Builder** — Lưu sẵn dữ liệu cho 3–5 kịch bản demo. _(Code · `jobs/snapshot.py`)_
+**Snapshot Seed** — Nạp sẵn dữ liệu cho 3–5 kịch bản demo. **Chỉ dùng cho demo**, bỏ khi chạy thật. _(Code · `jobs/seed_snapshot.py`)_
 
 - Chạy tay trước demo, không chạy định kỳ.
-- Với mỗi kịch bản: chạy Sourcing và Shopee Adapter, lưu toàn bộ sản phẩm, shop, bình luận kèm ngày quét.
+- Với mỗi kịch bản: chạy Sourcing và Shopee Adapter như một run thường; Adapter lưu sản phẩm, shop, bình luận đã chuẩn hóa, gắn `snapshot_id` và ngày quét.
 - Là dữ liệu dự phòng khi Shopee chặn lúc giám khảo dùng thử.
+- Khi chạy thật: bỏ job này, `snapshot.py`, bảng `snapshots` và cột `snapshot_id`; dự phòng chuyển sang dùng bản cache gần nhất, vẫn gắn ngày quét.
 
 #### External Services
 
@@ -180,10 +185,11 @@ Mỗi khối trong sơ đồ trên, gồm một ý chính và vài ý nhỏ. Tro
 
 **PostgreSQL** — Kho dữ liệu của hệ thống. _(`db/models.py`)_
 
-- Data sản phẩm: sản phẩm, shop, bình luận, kết quả phân tích, risk flag, điểm.
+- Data Shopee (chỉ Shopee Adapter ghi): sản phẩm, shop, bình luận, đã chuẩn hóa.
+- Data phân tích (chỉ Pipeline ghi): kết quả phân tích, risk flag, điểm.
 - Data làm việc: session, tin nhắn, Requirement, run, event SSE.
 - Data giá: voucher (shop, ảnh, OAuth), giá hiệu lực theo run, liên kết OAuth (token mã hóa).
-- Snapshot cho các kịch bản demo, tách riêng khỏi cache thường.
+- Snapshot nằm chung bảng với cache thường, tách bằng `snapshot_id` nên cache làm mới không ghi đè snapshot.
 
 ---
 
@@ -243,7 +249,8 @@ sequenceDiagram
     SRC->>ANA: Danh sách candidate
     loop Mỗi candidate, chạy song song
         ANA->>ADP: Đọc sản phẩm, shop, voucher shop, tối đa 60 bình luận
-        ADP->>SHP: Tải dữ liệu, dùng cache nếu dưới 24 giờ
+        ADP->>SHP: Tải dữ liệu thô, bỏ qua nếu cache dưới 24 giờ
+        ADP->>DB: Chuẩn hóa một lần rồi lưu (cache)
         ANA->>LLM: Haiku đối chiếu mô tả và tóm tắt khen/chê, kèm trích dẫn
         Note over ANA: Code kiểm trích dẫn, tính tín hiệu review ảo
         ANA->>DB: Lưu kết quả phân tích và risk flag
@@ -358,10 +365,10 @@ backend/
     phases/         # Pipeline: intake.py, sourcing.py, product_analysis.py, review_analysis.py, pricing.py, scoring.py, recommend.py
     vouchers/       # Voucher Source: base.py, reader.py (ảnh), oauth.py (Shopee OAuth)
     sources/
-      shopee/       # Shopee Adapter: base.py, live.py, snapshot.py, guarded.py, link_parser.py
+      shopee/       # Shopee Adapter: base.py, live.py, normalize.py, store.py, snapshot.py, guarded.py, link_parser.py
     llm/            # client.py (Claude API), prompts/, schemas.py
     db/             # models.py, migrations/ (PostgreSQL)
-    jobs/           # snapshot.py (Snapshot Builder)
+    jobs/           # seed_snapshot.py (Snapshot Seed, chỉ dùng cho demo)
   tests/            # test_scoring_validation.py, test_weights.py, test_quote_check.py, test_fake_review_signals.py,
                     # test_pricing.py, test_link_parser.py
 ```
@@ -374,7 +381,7 @@ backend/
 | -------------- | -------------------------------------------------------------------------------------------------------- |
 | API            | Python · FastAPI · SSE                                                                                   |
 | LLM            | Claude Sonnet 5.5 (Intake, Scoring, writer, đọc ảnh voucher) · Claude Haiku 5.5 (guard, routing, phân tích)       |
-| Shopee data    | Shopee Adapter cắm-rút: `live.py` (cách cào chờ chốt) · `snapshot.py` (dữ liệu demo)                     |
+| Shopee data    | Shopee Adapter cắm-rút: `live.py` (cách cào chờ chốt) → `normalize.py` (chuẩn hóa 1 lần) → DB · `snapshot.py` (đọc lại dữ liệu demo đã chuẩn hóa)                     |
 | Database       | PostgreSQL                                                                                               |
-| Demo fallback  | Snapshot Builder chạy tay trước demo, 3–5 kịch bản                                                       |
+| Demo fallback  | Snapshot Seed chạy tay trước demo, 3–5 kịch bản; bỏ khi chạy thật                                                 |
 | Voucher        | Voucher shop từ trang sản phẩm · ảnh ví (Sonnet đọc ảnh) · Shopee OAuth (chờ hợp tác, demo mô phỏng)     |
