@@ -72,21 +72,21 @@ Mỗi khối trong sơ đồ trên, gồm một ý chính và vài ý nhỏ. Tro
 
 #### FastAPI Backend
 
-**Orchestrator** — Điều phối toàn bộ quy trình. _(Code · `orchestrator/runner.py`)_
+**Orchestrator** — Điều phối toàn bộ quy trình. _(Code · `orchestrator/orchestrator.py`)_
 
 - Điểm vào duy nhất từ Web Client; gọi các module trong Pipeline theo đúng thứ tự.
 - Khi bắt đầu run, nếu người dùng đã liên kết OAuth thì lấy ví voucher song song với Sourcing.
 - Đẩy event tiến trình về UI qua SSE: đang tìm, đang đọc bình luận, đang chấm điểm.
 - Xử lý timeout và lỗi; quá giờ thì trả kết quả đang có kèm cảnh báo.
 
-**Input Guard** — Chặn tin nhắn không hợp lệ trước khi vào Pipeline. _(Code + Haiku · `orchestrator/guard.py`)_
+**Input Guard** — Chặn tin nhắn không hợp lệ trước khi vào Pipeline. _(Code + Haiku · `orchestrator/input_guard.py`)_
 
 - Code kiểm tra trước: độ dài tối đa 2.000 ký tự, rate limit theo session, bỏ ký tự ẩn.
 - Haiku gắn 1 nhãn: `shopping`, `off_topic`, `prohibited`, `injection`.
 - Chỉ `shopping` được đi tiếp; các nhãn còn lại nhận câu trả lời ngắn, không chạy Pipeline.
 - Dùng chung lần gọi Haiku với Follow-up Router, nên mỗi tin nhắn chỉ tốn 1 lần gọi.
 
-**Follow-up Router** — Xử lý tin nhắn mới sau khi đã có kết quả. _(Haiku · `orchestrator/followup.py`)_
+**Follow-up Router** — Xử lý tin nhắn mới sau khi đã có kết quả. _(Haiku · `orchestrator/followup_router.py`)_
 
 - Haiku phân loại ý định: đổi ưu tiên, hỏi về một sản phẩm, nhu cầu mới.
 - Chỉ chạy lại phần cần thiết; ví dụ đổi ưu tiên thì chỉ chấm lại, không tìm lại.
@@ -94,61 +94,61 @@ Mỗi khối trong sơ đồ trên, gồm một ý chính và vài ý nhỏ. Tro
 
 **Pipeline** — Các module chạy nối tiếp cho mỗi yêu cầu: Intake → Sourcing → Product Analyzer + Review Analyzer → Pricing → Scoring → Recommendation.
 
-**Intake** — Hiểu người dùng cần mua gì. _(Sonnet + Code · `phases/intake.py`)_
+**Intake** — Hiểu người dùng cần mua gì. _(Sonnet + Code · `pipeline/intake.py`)_
 
 - Nhận 2 kiểu đầu vào: mô tả nhu cầu, hoặc link sản phẩm Shopee.
 - Với link: code tách `shop_id`, `item_id`, Shopee Adapter đọc sản phẩm gốc để biết loại hàng và tầm giá.
 - Sonnet trích nhu cầu và hỏi thêm 2–4 câu bằng chip: ngân sách, mục đích dùng, ưu tiên.
 - Code tính weights từ ưu tiên, tạo Requirement card để người dùng bấm "Xác nhận & tìm".
 
-**Sourcing** — Tìm danh sách sản phẩm ứng viên trên Shopee. _(Code + Haiku · `phases/sourcing.py`)_
+**Sourcing** — Tìm danh sách sản phẩm ứng viên trên Shopee. _(Code + Haiku · `pipeline/sourcing.py`)_
 
 - Gọi Shopee Adapter tìm theo 1–3 từ khóa do Intake đề xuất.
 - Code lọc theo ngân sách, bỏ sản phẩm chưa có lượt bán, gộp sản phẩm trùng.
 - Haiku chấm độ khớp của tên và thông số với nhu cầu, giữ tối đa 8 candidate.
 - Chế độ link: sản phẩm gốc luôn nằm trong danh sách, cộng thêm 7 sản phẩm tương đương.
 
-**Product Analyzer** — Đọc thông tin từng sản phẩm và shop. _(Code + Haiku · `phases/product_analysis.py`)_
+**Product Analyzer** — Đọc thông tin từng sản phẩm và shop. _(Code + Haiku · `pipeline/product_analyzer.py`)_
 
 - Giá, lượt bán, điểm sao, thông tin shop, voucher của shop lấy thẳng từ dữ liệu Shopee, không qua LLM.
 - Haiku đối chiếu mô tả với từng yêu cầu của người dùng (đạt / không đạt / chưa rõ), mỗi kết luận kèm trích dẫn nguyên văn.
 - Trích dẫn không có trong mô tả thì bỏ, ghi "Chưa rõ".
 
-**Review Analyzer** — Phân tích bình luận theo đúng nhu cầu người dùng. _(Code + Haiku · `phases/review_analysis.py`)_
+**Review Analyzer** — Phân tích bình luận theo đúng nhu cầu người dùng. _(Code + Haiku · `pipeline/review_analyzer.py`)_
 
 - Lấy tối đa 60 bình luận mỗi sản phẩm: mới nhất, sao thấp, có ảnh/video.
 - Haiku tóm tắt khen/chê theo các khía cạnh người dùng quan tâm, mỗi ý kèm trích dẫn từ bình luận gốc.
 - Code kiểm trích dẫn có thật trong bình luận, và tính tín hiệu review ảo: bình luận lặp, 5 sao không nội dung, dồn nhiều bình luận trong thời gian ngắn.
 - Chạy song song với Product Analyzer cho cùng một sản phẩm.
 
-**Pricing** — Tính giá hiệu lực cho từng sản phẩm. _(Code · `phases/pricing.py`)_
+**Pricing** — Tính giá hiệu lực cho từng sản phẩm. _(Code · `pipeline/pricing.py`)_
 
 - Ghép giá sản phẩm + voucher shop (từ Product Analyzer) + voucher ví (từ Voucher Source, nếu có).
 - Lọc voucher áp dụng được (đơn tối thiểu, phạm vi, hạn dùng), chọn tổ hợp cho giá thấp nhất.
 - Ghi nguồn giá cho từng sản phẩm: giá niêm yết, sau voucher shop, hay sau voucher ví của người dùng.
 - Ví voucher thay đổi (tải ảnh mới, liên kết OAuth) thì Pricing chạy lại, rồi Scoring chấm lại tiêu chí Giá trị.
 
-**Scoring** — Chấm điểm "đáng mua" và xếp hạng. _(Sonnet + Code · `phases/scoring.py`)_
+**Scoring** — Chấm điểm "đáng mua" và xếp hạng. _(Sonnet + Code · `pipeline/scoring.py`)_
 
 - Sonnet chấm 6 tiêu chí cho cả nhóm candidate trong 1 lần gọi, theo rubric cố định; mỗi điểm kèm lý do dẫn về dữ liệu đã phân tích.
 - Code kiểm kết quả: đủ 6 tiêu chí, điểm 0–10, lý do phải trỏ tới dữ liệu có thật; thiếu dữ liệu thì 5/10 và ghi "Chưa rõ".
 - Code nhân weights, xếp hạng; sản phẩm rủi ro cao bị cảnh báo đỏ và không vào top 3.
 - Đổi ưu tiên chỉ cần code nhân lại weights, không gọi lại LLM.
 
-**Recommendation** — Trình bày kết quả cho người dùng. _(Code + Sonnet · `phases/recommend.py`)_
+**Recommendation** — Trình bày kết quả cho người dùng. _(Code + Sonnet · `pipeline/recommendation.py`)_
 
 - Code chọn top 3, dựng bảng so sánh 3 cột và dữ liệu cho trang chi tiết.
 - Sonnet viết 1 câu lý do cho mỗi sản phẩm, chỉ từ số liệu code đưa; code kiểm mọi con số phải khớp dữ liệu.
 - Mỗi thẻ gồm: điểm đáng mua, giá, lý do, khen/chê nổi bật, cảnh báo, link Shopee, nhãn nguồn dữ liệu.
 
-**Voucher Source** — Lấy voucher trong ví của người dùng. _(Sonnet + Code · `vouchers/`)_
+**Voucher Source** — Lấy voucher trong ví của người dùng. _(Sonnet + Code · `voucher_source/`)_
 
 - 2 cách lấy, cùng trả về một kiểu `Voucher` đã chuẩn hóa:
   - `screenshot` (MVP): Sonnet đọc ảnh chụp ví voucher, người dùng xem lại và sửa nếu sai; ảnh xóa ngay sau khi đọc.
   - `shopee_oauth` (chờ hợp tác MoMo × Shopee): đọc ví qua OAuth, chỉ quyền đọc voucher.
 - Voucher ví chuyển sang Pricing; nằm ngoài Pipeline vì không bắt buộc và có thể đến sau khi đã có kết quả.
 
-**Shopee Adapter** — Lớp duy nhất tải, chuẩn hóa và lưu dữ liệu Shopee. _(Code · `sources/shopee/`)_
+**Shopee Adapter** — Lớp duy nhất tải, chuẩn hóa và lưu dữ liệu Shopee. _(Code · `shopee_adapter/`)_
 
 - Giao diện cố định: `search`, `get_product` (kèm voucher shop), `get_shop`, `get_reviews`, trả dữ liệu đã chuẩn hóa.
 - Chuẩn hóa đúng một lần, ngay sau khi tải từ Shopee; thứ ghi xuống DB đã ở dạng chuẩn (kèm bản thô `raw_json` để chuẩn hóa lại khi sửa lỗi, không phải cào lại).
@@ -160,7 +160,7 @@ Mỗi khối trong sơ đồ trên, gồm một ý chính và vài ý nhỏ. Tro
 
 #### Background
 
-**Snapshot Seed** — Nạp sẵn dữ liệu cho 3–5 kịch bản demo. **Chỉ dùng cho demo**, bỏ khi chạy thật. _(Code · `jobs/seed_snapshot.py`)_
+**Snapshot Seed** — Nạp sẵn dữ liệu cho 3–5 kịch bản demo. **Chỉ dùng cho demo**, bỏ khi chạy thật. _(Code · `jobs/snapshot_seed.py`)_
 
 - Chạy tay trước demo, không chạy định kỳ.
 - Với mỗi kịch bản: chạy Sourcing và Shopee Adapter như một run thường; Adapter lưu sản phẩm, shop, bình luận đã chuẩn hóa, gắn `snapshot_id` và ngày quét.
@@ -361,16 +361,15 @@ backend/
   app/
     main.py
     api/            # REST endpoints + SSE stream
-    orchestrator/   # Orchestrator: runner.py, events.py · Input Guard: guard.py · Follow-up Router: followup.py
-    phases/         # Pipeline: intake.py, sourcing.py, product_analysis.py, review_analysis.py, pricing.py, scoring.py, recommend.py
-    vouchers/       # Voucher Source: base.py, reader.py (ảnh), oauth.py (Shopee OAuth)
-    sources/
-      shopee/       # Shopee Adapter: base.py, live.py, normalize.py, store.py, snapshot.py, guarded.py, link_parser.py
-    llm/            # client.py (Claude API), prompts/, schemas.py
-    db/             # models.py, migrations/ (PostgreSQL)
-    jobs/           # seed_snapshot.py (Snapshot Seed, chỉ dùng cho demo)
+    orchestrator/   # Orchestrator: orchestrator.py, events.py · Input Guard: input_guard.py · Follow-up Router: followup_router.py
+    pipeline/       # Pipeline: intake.py, sourcing.py, product_analyzer.py, review_analyzer.py, pricing.py, scoring.py, recommendation.py
+    voucher_source/ # Voucher Source: base.py, screenshot.py (ảnh), shopee_oauth.py (Shopee OAuth)
+    shopee_adapter/ # Shopee Adapter: base.py, live.py, normalize.py, store.py, snapshot.py, guarded.py, link_parser.py, factory.py
+    llm/            # Claude API: client.py, prompts/, schemas.py
+    db/             # PostgreSQL: models.py, repo.py, migrations/
+    jobs/           # snapshot_seed.py (Snapshot Seed, chỉ dùng cho demo)
   tests/            # test_scoring_validation.py, test_weights.py, test_quote_check.py, test_fake_review_signals.py,
-                    # test_pricing.py, test_link_parser.py
+                    # test_pricing.py, test_link_parser.py, test_guarded_source.py
 ```
 
 ---
