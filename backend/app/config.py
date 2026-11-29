@@ -1,17 +1,34 @@
-"""App settings, read from environment variables (or backend/.env)."""
+"""App settings, read from environment variables, then backend/.env, then the repo-root .env.local.
+
+`neon env pull` (also run by `neon deploy` and `neon checkout`) writes DATABASE_URL and
+DATABASE_URL_UNPOOLED into the repo-root .env.local. backend/.env is for local overrides.
+"""
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.db.engine import normalize_database_url
 
+_BACKEND_DIR = Path(__file__).resolve().parent.parent
+_REPO_ROOT = _BACKEND_DIR.parent
+
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # Later files win: backend/.env overrides what Neon pulled into .env.local
+    model_config = SettingsConfigDict(
+        env_file=(_REPO_ROOT / ".env.local", _BACKEND_DIR / ".env"), extra="ignore"
+    )
 
-    database_url: str = "postgresql+asyncpg://worthit:worthit@localhost:5432/worthit"
+    database_url: str = "postgresql+asyncpg://worthit:worthit@localhost:5432/worthit"  # pooled, for the app
+    database_url_unpooled: str | None = None  # direct, for migrations and pg_dump
+
+    @property
+    def migration_database_url(self) -> str:
+        return self.database_url_unpooled or self.database_url
+
     anthropic_api_key: str | None = None  # None: SDK falls back to its own credential chain
 
     # Models (design §6)
@@ -38,10 +55,10 @@ class Settings(BaseSettings):
     # OAuth token encryption key (Fernet, urlsafe base64, 32 bytes)
     oauth_token_key: str | None = None
 
-    @field_validator("database_url")
+    @field_validator("database_url", "database_url_unpooled")
     @classmethod
-    def _normalize_database_url(cls, v: str) -> str:
-        return normalize_database_url(v)
+    def _normalize_database_url(cls, v: str | None) -> str | None:
+        return normalize_database_url(v) if v else v
 
 
 @lru_cache

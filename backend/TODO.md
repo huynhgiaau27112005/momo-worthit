@@ -10,8 +10,6 @@ Làm xong mục nào thì xoá mục đó khỏi file.
   Chưa chốt cách lấy dữ liệu (gọi JSON công khai, headless browser hay dịch vụ ngoài). Hiện mọi hàm `fetch_*` báo lỗi `ShopeeUnavailable`, nên hệ thống tự chuyển sang dữ liệu snapshot. Vì chưa lấy được dữ liệu thật nên cũng **chưa nạp được snapshot nào**: `jobs/snapshot_seed.py` sẽ dừng với thông báo "Cần cài xong live.py trước".
 - [ ] **Kiểm lại tên trường trong `app/shopee_adapter/normalize.py`**
   Tên trường dữ liệu thô (`itemid`, `item_rating`, giá nhân 100.000…) đang đoán theo dữ liệu Shopee hay gặp. Khi `live.py` xong cần so với dữ liệu thật và sửa cho khớp.
-- [ ] **Tạo migration đầu tiên cho database**
-  Chưa có file trong `app/db/migrations/versions/`. Chạy `uv run alembic revision --autogenerate -m "init"` rồi xem lại file sinh ra trước khi commit.
 - [ ] **Thử các lời gọi Claude với API thật** (`app/llm/client.py`)
   Code viết theo tài liệu SDK nhưng chưa gọi thử lần nào. Cần chạy thử từng bước (Intake, Sourcing, Product/Review Analyzer, Scoring, Recommendation, đọc ảnh voucher) và chỉnh prompt trong `app/llm/prompts/` nếu kết quả chưa tốt.
 

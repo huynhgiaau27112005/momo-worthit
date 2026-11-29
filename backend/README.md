@@ -4,13 +4,15 @@ FastAPI backend theo [docs/2026-11-28-agent-workflow-design.md](../docs/2026-11-
 
 ## Chạy
 
-Cần Python 3.13, [uv](https://docs.astral.sh/uv/) và PostgreSQL 15+ (unique index dùng `NULLS NOT DISTINCT`).
+Cần Python 3.13, [uv](https://docs.astral.sh/uv/) và PostgreSQL 15+ (unique index dùng `NULLS NOT DISTINCT`). Database dùng chung của cả nhóm là branch `production` của project Neon `shiny-sound-86919547`.
 
 ```bash
+npm i -g neon && neon login        # một lần
+neon link --org-id org-lingering-wave-94749222 --project-id shiny-sound-86919547 -y   # ở gốc repo, một lần
+neon checkout production           # ghi DATABASE_URL của branch production vào .env.local
 cd backend
 uv sync
-cp .env.example .env          # sửa DATABASE_URL nếu cần
-uv run alembic revision --autogenerate -m "init"   # lần đầu
+cp .env.example .env          # điền ANTHROPIC_API_KEY, OAUTH_TOKEN_KEY
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload
 ```
@@ -34,6 +36,7 @@ Chưa chạy được end-to-end. Những việc còn thiếu nằm trong [TODO.
 ## Cấu trúc
 
 Tên thư mục và file trùng với tên component trong sơ đồ kiến trúc ([docs/kien-truc-backend.md](../docs/kien-truc-backend.md)).
+Giải thích chi tiết từng file và thứ tự nên đọc: [CODE_MAP.md](CODE_MAP.md).
 
 ```
 app/
