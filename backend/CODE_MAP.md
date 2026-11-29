@@ -86,7 +86,9 @@ backend/
 ├── tests/                       Mỗi file test_*.py test một phần logic
 ├── README.md                    Cách chạy
 ├── TODO.md                      Việc còn thiếu
-└── pyproject.toml               Giống package.json: khai báo thư viện, cấu hình công cụ
+├── pyproject.toml               Giống package.json: khai báo thư viện Python, cấu hình công cụ
+├── neon.ts, package.json         Cấu hình Neon (database); `neon checkout` ghi DATABASE_URL vào backend/.env
+└── .env                         Cấu hình duy nhất (không commit), chép từ .env.example
 ```
 
 ## Đọc theo một luồng

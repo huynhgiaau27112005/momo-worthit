@@ -6,13 +6,16 @@ FastAPI backend theo [docs/2026-11-28-agent-workflow-design.md](../docs/2026-11-
 
 Cần Python 3.13, [uv](https://docs.astral.sh/uv/) và PostgreSQL 15+ (unique index dùng `NULLS NOT DISTINCT`). Database dùng chung của cả nhóm là branch `production` của project Neon `shiny-sound-86919547`.
 
+Mọi lệnh dưới đây chạy trong `backend/`. Cấu hình chỉ nằm ở **một file `backend/.env`**.
+
 ```bash
-npm i -g neon && neon login        # một lần
-neon link --org-id org-lingering-wave-94749222 --project-id shiny-sound-86919547 -y   # ở gốc repo, một lần
-neon checkout production           # ghi DATABASE_URL của branch production vào .env.local
 cd backend
 uv sync
-cp .env.example .env          # điền ANTHROPIC_API_KEY, OAUTH_TOKEN_KEY
+npm install                        # công cụ Neon (neon.ts)
+cp .env.example .env               # điền ANTHROPIC_API_KEY, OAUTH_TOKEN_KEY
+npm i -g neon && neon login        # một lần
+neon link --org-id org-lingering-wave-94749222 --project-id shiny-sound-86919547 -y   # một lần, tạo backend/.neon
+neon checkout production           # điền DATABASE_URL của branch production vào backend/.env
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload
 ```

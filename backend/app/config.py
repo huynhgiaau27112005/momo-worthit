@@ -1,7 +1,7 @@
-"""App settings, read from environment variables, then backend/.env, then the repo-root .env.local.
+"""App settings, read from environment variables, then backend/.env.
 
-`neon env pull` (also run by `neon deploy` and `neon checkout`) writes DATABASE_URL and
-DATABASE_URL_UNPOOLED into the repo-root .env.local. backend/.env is for local overrides.
+backend/ is the Neon project folder (`.neon`, `neon.ts`), so `neon checkout` / `neon env pull`
+fill DATABASE_URL and DATABASE_URL_UNPOOLED into backend/.env and leave the other lines alone.
 """
 
 from functools import lru_cache
@@ -13,14 +13,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.db.engine import normalize_database_url
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
-_REPO_ROOT = _BACKEND_DIR.parent
 
 
 class Settings(BaseSettings):
-    # Later files win: backend/.env overrides what Neon pulled into .env.local
-    model_config = SettingsConfigDict(
-        env_file=(_REPO_ROOT / ".env.local", _BACKEND_DIR / ".env"), extra="ignore"
-    )
+    model_config = SettingsConfigDict(env_file=_BACKEND_DIR / ".env", extra="ignore")
 
     database_url: str = "postgresql+asyncpg://worthit:worthit@localhost:5432/worthit"  # pooled, for the app
     database_url_unpooled: str | None = None  # direct, for migrations and pg_dump
